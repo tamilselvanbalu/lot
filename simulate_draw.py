@@ -19,20 +19,28 @@ STAR_PICK, STAR_MAX = 2, 12
 LOW_CUTOFF = 25
 
 
-def simulate_euromillions_draw() -> tuple[list[int], list[int]]:
+def simulate_euromillions_draw(
+    main_pool: list[int] | None = None,
+    star_pool: list[int] | None = None,
+) -> tuple[list[int], list[int]]:
     """One draw: 5 mains without replacement, then 2 stars without replacement."""
-    main_pool = list(range(1, MAIN_MAX + 1))
+    mains = list(main_pool) if main_pool is not None else list(range(1, MAIN_MAX + 1))
+    stars_avail = list(star_pool) if star_pool is not None else list(range(1, STAR_MAX + 1))
+    if len(mains) < MAIN_PICK:
+        raise ValueError(f"main pool needs ≥{MAIN_PICK} numbers, got {len(mains)}")
+    if len(stars_avail) < STAR_PICK:
+        raise ValueError(f"star pool needs ≥{STAR_PICK} numbers, got {len(stars_avail)}")
+
     main_numbers: list[int] = []
     for _ in range(MAIN_PICK):
-        ball = secrets.choice(main_pool)
-        main_pool.remove(ball)
+        ball = secrets.choice(mains)
+        mains.remove(ball)
         main_numbers.append(ball)
 
-    star_pool = list(range(1, STAR_MAX + 1))
     lucky_stars: list[int] = []
     for _ in range(STAR_PICK):
-        star = secrets.choice(star_pool)
-        star_pool.remove(star)
+        star = secrets.choice(stars_avail)
+        stars_avail.remove(star)
         lucky_stars.append(star)
 
     main_numbers.sort()

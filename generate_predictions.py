@@ -29,6 +29,11 @@ DEFAULT_SUM_BAND = (95, 160)
 PREFERRED_ODD_COUNTS = {2, 3}
 PREFERRED_LOW_COUNTS = {2, 3}
 
+# Loose shape: recent wins often sit outside the tight mid-band (high sum, 1/4 parity, etc.)
+LOOSE_SUM_BAND = (75, 185)
+LOOSE_ODD_COUNTS = {1, 2, 3, 4}
+LOOSE_LOW_COUNTS = {1, 2, 3, 4}
+
 
 def load_draws(path: Path) -> list[dict]:
     return json.loads(path.read_text(encoding="utf-8"))["draws"]
@@ -355,20 +360,50 @@ def count_tiers(nums: list[int], tiers: dict[int, str]) -> Counter[str]:
     return c
 
 
-def line_passes_rules(nums: list[int], sum_band: tuple[int, int]) -> dict:
+def shape_rule_sets(loose: bool = False) -> tuple[tuple[int, int] | None, set[int], set[int]]:
+    """
+    Return (fixed_sum_band_or_None, odd_counts, low_counts).
+    When fixed_sum_band is None, caller should use compute_sum_band(draws).
+    """
+    if loose:
+        return LOOSE_SUM_BAND, LOOSE_ODD_COUNTS, LOOSE_LOW_COUNTS
+    return None, PREFERRED_ODD_COUNTS, PREFERRED_LOW_COUNTS
+
+
+def line_passes_rules(
+    nums: list[int],
+    sum_band: tuple[int, int],
+    *,
+    odd_counts: set[int] | None = None,
+    low_counts: set[int] | None = None,
+) -> dict:
     s = sum(nums)
     odd = sum(1 for n in nums if n % 2)
     low = sum(1 for n in nums if n <= LOW_CUTOFF)
+    odd_ok = odd_counts if odd_counts is not None else PREFERRED_ODD_COUNTS
+    low_ok = low_counts if low_counts is not None else PREFERRED_LOW_COUNTS
     return {
         "sum": s,
         "sum_in_band": sum_band[0] <= s <= sum_band[1],
         "odd": odd,
         "even": MAIN_PICK - odd,
-        "parity_ok": odd in PREFERRED_ODD_COUNTS,
+        "parity_ok": odd in odd_ok,
         "low": low,
         "high": MAIN_PICK - low,
-        "high_low_ok": low in PREFERRED_LOW_COUNTS,
+        "high_low_ok": low in low_ok,
     }
+
+
+def score_long_due_soft(
+    main: list[int],
+    main_gaps: dict[int, int],
+    gap_threshold: int = 15,
+    weight: float = 1.0,
+) -> tuple[float, list[dict]]:
+    """Soft bonus for overdue mains (preference, not a hard pool gate)."""
+    hits = long_due_mains_on_line(main, main_gaps, gap_threshold)
+    # Keep mild — strong overdue stacking made every re-run share the same 2–3 balls
+    return round(2.0 * len(hits) * weight, 2), hits
 
 
 def score_line(
@@ -555,16 +590,98 @@ def generate_candidate_lines(
     return candidates
 
 
+def select_sum_stratified_lines(
+    candidates: list[tuple[float, list[int], list[int], dict]],
+    top_n: int,
+    bands: tuple[tuple[int, int], ...] = ((75, 110), (110, 150), (150, 185)),
+    max_per_star_pair: int = 1,
+    max_per_main: int | None = 3,
+) -> list[dict]:
+    """
+    Take top-scoring lines from low / mid / high sum bands so atypical
+    high-sum wins (e.g. 170+) can appear in the play shortlist.
+    """
+    per = max(1, top_n // len(bands))
+    leftover = top_n - per * len(bands)
+    picked: list[tuple[float, list[int], list[int], dict]] = []
+    used: set[tuple[int, ...]] = set()
+
+    for i, (lo, hi) in enumerate(bands):
+        quota = per + (1 if i < leftover else 0)
+        band_cands = [
+            c for c in candidates if lo <= sum(c[1]) <= hi and tuple(c[1] + c[2]) not in used
+        ]
+        band_lines = select_diverse_lines(
+            band_cands,
+            quota,
+            max_per_star_pair=max_per_star_pair,
+            max_per_main=max_per_main,
+        )
+        for line in band_lines:
+            key = tuple(line["main_numbers"] + line["lucky_stars"])
+            used.add(key)
+            picked.append(
+                (
+                    line["score"],
+                    line["main_numbers"],
+                    line["lucky_stars"],
+                    line.get("breakdown") or {},
+                )
+            )
+
+    # Fill any shortfall from overall top (still diverse)
+    if len(picked) < top_n:
+        rest = [c for c in candidates if tuple(c[1] + c[2]) not in used]
+        extra = select_diverse_lines(
+            rest,
+            top_n - len(picked),
+            max_per_star_pair=max_per_star_pair,
+            max_per_main=max_per_main,
+        )
+        for line in extra:
+            picked.append(
+                (
+                    line["score"],
+                    line["main_numbers"],
+                    line["lucky_stars"],
+                    line.get("breakdown") or {},
+                )
+            )
+
+    # Re-rank by score for display, but keep band mix
+    picked.sort(key=lambda x: x[0], reverse=True)
+    out: list[dict] = []
+    for i, (sc, nums, stars, breakdown) in enumerate(picked[:top_n], 1):
+        out.append(
+            {
+                "rank": i,
+                "score": sc,
+                "main_numbers": nums,
+                "lucky_stars": stars,
+                "sum": sum(nums),
+                "breakdown": breakdown,
+                "sum_band_slot": (
+                    "low"
+                    if sum(nums) <= 110
+                    else ("high" if sum(nums) >= 150 else "mid")
+                ),
+            }
+        )
+    return out
+
+
 def select_diverse_lines(
     candidates: list[tuple[float, list[int], list[int], dict]],
     top_n: int,
     max_per_star_pair: int = 2,
+    max_per_main: int | None = None,
 ) -> list[dict]:
-    """Top lines by score, but cap how many share the same star pair."""
+    """Top lines by score, capped so star-pairs (and optionally mains) don't dominate."""
     sorted_c = sorted(candidates, key=lambda x: x[0], reverse=True)
     selected: list[dict] = []
     seen_keys: set[tuple[int, ...]] = set()
     star_pair_use: Counter[tuple[int, ...]] = Counter()
+    main_use: Counter[int] = Counter()
 
     def try_add(sc, nums, stars, breakdown, enforce_cap: bool) -> bool:
         key = tuple(nums + stars)
@@ -573,8 +690,13 @@ def select_diverse_lines(
         sp = tuple(stars)
         if enforce_cap and star_pair_use[sp] >= max_per_star_pair:
             return False
+        if enforce_cap and max_per_main is not None:
+            if any(main_use[n] >= max_per_main for n in nums):
+                return False
         seen_keys.add(key)
         star_pair_use[sp] += 1
+        for n in nums:
+            main_use[n] += 1
         selected.append(
             {
                 "rank": len(selected) + 1,
@@ -591,6 +713,18 @@ def select_diverse_lines(
         if len(selected) >= top_n:
             break
         try_add(sc, nums, stars, breakdown, enforce_cap=True)
+
+    # Second pass: relax star-pair only; keep main caps if set (avoids 03/34 in every line)
+    if len(selected) < top_n:
+        for sc, nums, stars, breakdown in sorted_c:
+            if len(selected) >= top_n:
+                break
+            key = tuple(nums + stars)
+            if key in seen_keys:
+                continue
+            if max_per_main is not None and any(main_use[n] >= max_per_main for n in nums):
+                continue
+            try_add(sc, nums, stars, breakdown, enforce_cap=False)
 
     if len(selected) < top_n:
         for sc, nums, stars, breakdown in sorted_c:

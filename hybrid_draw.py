@@ -79,17 +79,24 @@ def random_valid_ticket(
     main_gaps: dict[int, int] | None = None,
     long_due_gap: int = 0,
     long_due_min: int = 0,
+    odd_counts: set[int] | None = None,
+    low_counts: set[int] | None = None,
+    require_cold: bool = True,
+    main_pool: list[int] | None = None,
+    star_pool: list[int] | None = None,
     max_tries: int = 200,
 ) -> tuple[list[int], list[int]] | None:
-    """Fair mechanical draw; retry until structural rules + ≥1 cold main (+ position bands)."""
+    """Fair mechanical draw; retry until structural rules (+ optional cold / long-due / bands)."""
     for _ in range(max_tries):
-        main, stars = simulate_euromillions_draw()
+        main, stars = simulate_euromillions_draw(main_pool=main_pool, star_pool=star_pool)
         if exclude_stars and (set(stars) & exclude_stars):
             continue
-        rules = line_passes_rules(main, sum_band)
+        rules = line_passes_rules(
+            main, sum_band, odd_counts=odd_counts, low_counts=low_counts
+        )
         if not (rules["sum_in_band"] and rules["parity_ok"] and rules["high_low_ok"]):
             continue
-        if count_tiers(main, main_tiers).get("cold", 0) < 1:
+        if require_cold and count_tiers(main, main_tiers).get("cold", 0) < 1:
             continue
         if main_gaps and long_due_min > 0:
             if not line_meets_long_due(main, main_gaps, long_due_gap, long_due_min):
@@ -157,7 +164,7 @@ def build_fusion_pool(
 
 def fusion_line_as_ticket(line: dict, source: str) -> dict:
     tiers = line.get("breakdown", {}) or {}
-    return {
+    ticket = {
         "main_numbers": line["main_numbers"],
         "lucky_stars": line["lucky_stars"],
         "sum": line["sum"],
@@ -165,7 +172,11 @@ def fusion_line_as_ticket(line: dict, source: str) -> dict:
         "ticket_from": source,
         "fusion_rank": line.get("rank"),
         "fusion_score": line.get("score"),
+        "breakdown": line.get("breakdown") or {},
     }
+    if line.get("sum_band_slot"):
+        ticket["sum_band_slot"] = line["sum_band_slot"]
+    return ticket
 
 
 def fusion_candidate_as_ticket(
@@ -499,7 +510,11 @@ def print_compact_ticket(play_line: dict | None) -> None:
     s = ", ".join(f"{n:02d}" for n in play_line["lucky_stars"])
     print(f"Main:   {m}")
     print(f"Stars:  {s}")
-    print(f"Sum:    {play_line['sum']}")
+    slot = play_line.get("sum_band_slot")
+    if slot:
+        print(f"Sum:    {play_line['sum']}  ({slot})")
+    else:
+        print(f"Sum:    {play_line['sum']}")
     rank = play_line.get("fusion_rank")
     pct = play_line.get("pool_percentile")
     if play_line.get("ticket_from") in ("pool", "long-due") and rank and pct is not None:

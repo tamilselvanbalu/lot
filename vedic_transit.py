@@ -291,12 +291,22 @@ def compute_sky(play_when: date | None = None, place_name: str = "ireland", hour
     )
 
 
-def judge_for_moola_sagittarius(sky: SkySnapshot) -> dict[str, Any]:
+def judge_for_moola_sagittarius(
+    sky: SkySnapshot,
+    natal: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Soft daily judgment vs Sagittarius (Jupiter) + Moola (Ketu) birth theme."""
     nak = sky.moon_nakshatra
     lord = nak["lord"]
     notes: list[str] = []
     score = 0  # -2 .. +3 style
+
+    if natal:
+        notes.append(
+            f"Natal: {natal.get('label', 'personal')} — "
+            f"{natal.get('declared', {}).get('rashi_sanskrit', 'Dhanu')} / "
+            f"{natal.get('declared', {}).get('nakshatra', 'Moola')}"
+        )
 
     if nak["name"] == "Moola":
         notes.append("Moon transits Moola — strongest match to birth star")
@@ -332,6 +342,14 @@ def judge_for_moola_sagittarius(sky: SkySnapshot) -> dict[str, Any]:
         notes.append("Saturday (Saturn) — slower, more cautious tone")
         score -= 1
 
+    gochara = None
+    if natal:
+        from natal_birth import natal_gochara_notes
+
+        gochara = natal_gochara_notes(sky, natal)
+        score += gochara["score"]
+        notes.extend(gochara["notes"])
+
     if score >= 3:
         tone = "favourable"
     elif score >= 1:
@@ -341,7 +359,7 @@ def judge_for_moola_sagittarius(sky: SkySnapshot) -> dict[str, Any]:
     else:
         tone = "cautious"
 
-    return {
+    out: dict[str, Any] = {
         "tone": tone,
         "score": score,
         "notes": notes,
@@ -354,6 +372,9 @@ def judge_for_moola_sagittarius(sky: SkySnapshot) -> dict[str, Any]:
             }
         ),
     }
+    if gochara:
+        out["natal_gochara"] = gochara
+    return out
 
 
 def live_number_sets(sky: SkySnapshot, judgment: dict[str, Any]) -> dict[str, Any]:

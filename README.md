@@ -114,7 +114,11 @@ python3 analyze_seasonal.py --dump-csv         # also writes seasonal_features.c
 Same random pool and filters as `hybrid_draw.py`, plus a soft month/half bonus from `seasonal_analysis.json`. Defaults: **long-due filter** (≥2 mains absent ≥15 draws) + **dead random pick** from that pool. `--morning` prints **ticket only**.
 
 ```bash
-# Daily play — long-due + dead random (recommended)
+# Recommended — loose shape (keeps atypical wins in pool) + soft long-due/horoscope
+.venv/bin/python hybrid_seasonal_draw.py --morning --pool 50000 --loose-shape \
+  --horoscope sagittarius-moola
+
+# Classic tight shape + hard long-due random
 python3 hybrid_seasonal_draw.py --morning --pool 50000 --no-position-filter
 
 # Stricter overdue: 3 mains absent 20+ draws
@@ -124,21 +128,31 @@ python3 hybrid_seasonal_draw.py --morning --pool 50000 --long-due-gap 20 --long-
 python3 hybrid_seasonal_draw.py --morning --pool 50000 --ticket-from pool --no-position-filter
 ```
 
+**`--loose-shape`:** sum 75–185, odd/low 1–4, soft long-due/horoscope bonuses, **neutral mid-sum scoring** + **low/mid/high shortlist** so high wins (~170 like 27 Oct) can appear, random among ~25 diverse lines, no position bands. Use `--ticket-from top` for single highest score.
+
 Output: `seasonal_fusion_predictions.json`. Flags: `--ticket-from long-due|pool|random|top`, `--long-due-gap`, `--long-due-min`, `--no-position-filter`, `--verbose`.
 
 **Horoscope align (Sagittarius + Moola + live sky):** birth lucky numbers merged with **today’s Vedic transit** for Ireland (Moon nakshatra, weekday lord, Jupiter/Ketu signs via Skyfield + Lahiri). Extra weight when birth∩today numbers are also overdue/cold. Does not change jackpot odds.
 
 ```bash
 # Needs venv (skyfield): python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python hybrid_seasonal_draw.py --morning --pool 50000 --no-position-filter \
-  --ticket-from top --horoscope sagittarius-moola
+.venv/bin/python hybrid_seasonal_draw.py --morning --pool 50000 --loose-shape \
+  --horoscope sagittarius-moola
+
+# Every ball from horoscope pools only (Sagittarius/Moola + today's sky)
+.venv/bin/python hybrid_seasonal_draw.py --morning --pool 50000 --loose-shape \
+  --horoscope sagittarius-moola --horoscope-only
+
+# Hard horoscope filter (old behaviour)
+.venv/bin/python hybrid_seasonal_draw.py --morning --pool 50000 --loose-shape \
+  --horoscope sagittarius-moola --hard-horoscope
 
 # Static birth numbers only (no live planets)
 .venv/bin/python hybrid_seasonal_draw.py --morning --pool 50000 --horoscope sagittarius-moola \
-  --no-live-horoscope --ticket-from top --no-position-filter
+  --no-live-horoscope --ticket-from top --no-position-filter --soft-horoscope
 ```
 
-Flags: `--horoscope-place ireland`, `--no-live-horoscope`, `--horoscope-min-mains`, `--horoscope-min-stars`, `--horoscope-weight`.
+Flags: `--loose-shape`, `--soft-long-due`, `--soft-horoscope`, `--hard-horoscope`, `--horoscope-place ireland`, `--no-live-horoscope`, `--horoscope-min-mains`, `--horoscope-min-stars`, `--horoscope-weight`.
 
 ---
 

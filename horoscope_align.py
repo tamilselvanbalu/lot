@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from natal_birth import NATAL
 from vedic_transit import (
     compute_sky,
     judge_for_moola_sagittarius,
@@ -24,15 +25,16 @@ from vedic_transit import (
 # Stars must be 1–12 — 3, 7, 9, 12 sit in both systems.
 PROFILES: dict[str, dict[str, Any]] = {
     "sagittarius-moola": {
-        "label": "Sagittarius + Moola (Ketu)",
+        "label": "Dhanu + Moola (Pollachi natal)",
         "mains": (3, 7, 9, 12, 16, 19, 21, 25, 27, 30, 34, 37, 39, 43, 48),
         "stars": (3, 7, 9, 12),
         "core_mains": (3, 7, 9, 12, 19, 21),
         "notes": (
-            "Sagittarius/Jupiter favour 3 & 9; Moola/Ketu favour 7 "
-            "(also 19 potency). Compounds kept in 1–50 range."
+            "Natal Dhanu/Moola (9 Mar 1991 Pollachi, early morning): "
+            "Jupiter 3 & 9, Ketu/Moola 7 (also 19 potency). Compounds in 1–50."
         ),
         "birth_theme": "moola_sagittarius",
+        "natal": NATAL,
     },
 }
 
@@ -82,7 +84,8 @@ def resolve_horoscope_profile(
 
     resolve_place(place)  # validate
     sky = compute_sky(play_when or date.today(), place_name=place)
-    judgment = judge_for_moola_sagittarius(sky)
+    natal = base.get("natal")
+    judgment = judge_for_moola_sagittarius(sky, natal=natal)
     live_nums = live_number_sets(sky, judgment)
 
     birth_mains = set(profile["mains"])
@@ -114,6 +117,7 @@ def resolve_horoscope_profile(
     profile["live"] = True
     profile["transit"] = sky.as_dict()
     profile["judgment"] = judgment
+    profile["natal"] = natal
     profile["live_sources"] = live_nums["sources"]
     tone = judgment.get("tone", "neutral")
     nak = sky.moon_nakshatra["name"]
@@ -137,6 +141,24 @@ def line_meets_horoscope(
         sum(1 for n in main if n in mains) >= min_mains
         and sum(1 for s in stars if s in star_set) >= min_stars
     )
+
+
+def line_is_horoscope_only(
+    main: list[int],
+    stars: list[int],
+    profile: dict[str, Any],
+) -> bool:
+    """True when every ball is from the horoscope main/star pools."""
+    mains = set(profile.get("score_mains") or profile["mains"])
+    star_set = set(profile.get("score_stars") or profile["stars"])
+    return set(main).issubset(mains) and set(stars).issubset(star_set)
+
+
+def horoscope_draw_pools(profile: dict[str, Any]) -> tuple[list[int], list[int]]:
+    """Pools used when --horoscope-only (prefer full score sets)."""
+    mains = sorted(set(profile.get("score_mains") or profile["mains"]))
+    stars = sorted(set(profile.get("score_stars") or profile["stars"]))
+    return mains, stars
 
 
 def score_horoscope_fit(
@@ -173,16 +195,17 @@ def score_horoscope_fit(
     ]
     cold_hits = [n for n in hit_mains if main_tiers.get(n) == "cold"]
 
+    # Mild bonuses so history/seasonal still compete (strong overdue stack → same ticket every run)
     pts = 0.0
-    pts += 3.0 * len(hit_mains)
-    pts += 5.0 * len(hit_stars)
-    pts += 4.0 * len(live_main_hits)  # today's sky
-    pts += 5.0 * len(live_star_hits)
-    pts += 6.0 * len(overlap_main_hits)  # birth ∩ today
-    pts += 7.0 * len(overlap_star_hits)
-    pts += 3.0 * len(core_hits)
-    pts += 5.0 * len(overdue)
-    pts += 2.5 * len(cold_hits)
+    pts += 2.0 * len(hit_mains)
+    pts += 3.0 * len(hit_stars)
+    pts += 2.5 * len(live_main_hits)  # today's sky
+    pts += 3.0 * len(live_star_hits)
+    pts += 3.5 * len(overlap_main_hits)  # birth ∩ today
+    pts += 4.0 * len(overlap_star_hits)
+    pts += 1.5 * len(core_hits)
+    pts += 2.0 * len(overdue)
+    pts += 1.5 * len(cold_hits)
 
     judgment = profile.get("judgment") or {}
     tone = judgment.get("tone")

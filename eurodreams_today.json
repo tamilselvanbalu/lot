@@ -1,0 +1,80 @@
+{
+  "game": "EuroDreams",
+  "play_date": "2026-11-12",
+  "main_numbers": [
+    7,
+    12,
+    16,
+    25,
+    30,
+    34
+  ],
+  "dream_number": 3,
+  "sum": 124,
+  "horoscope": {
+    "label": "Dhanu + Moola (Pollachi natal) + live Ireland (Moon in Moola, favourable)",
+    "judgment": {
+      "tone": "favourable",
+      "score": 7,
+      "notes": [
+        "Natal: Natal \u2014 Pollachi 1991-03-09 early morning (Moola) \u2014 Dhanu / Moola",
+        "Moon transits Moola \u2014 strongest match to birth star",
+        "Moon in sidereal Sagittarius \u2014 reinforces birth rashi theme",
+        "Weekday lord Jupiter favours Sagittarius/Moola numbers",
+        "Natal Dhanu gochara: Guru in Leo (house 9) \u2014 favourable-leaning",
+        "Natal Dhanu gochara: Rahu in Aquarius (house 3) \u2014 favourable-leaning"
+      ],
+      "focus_planets": [
+        "Jupiter",
+        "Ketu"
+      ],
+      "natal_gochara": {
+        "natal_moon_rashi": "Sagittarius",
+        "guru_house": 9,
+        "rahu_house": 3,
+        "guru_sign": "Leo",
+        "rahu_sign": "Aquarius",
+        "score": 2,
+        "notes": [
+          "Natal Dhanu gochara: Guru in Leo (house 9) \u2014 favourable-leaning",
+          "Natal Dhanu gochara: Rahu in Aquarius (house 3) \u2014 favourable-leaning"
+        ]
+      }
+    },
+    "overlap_mains_le40": [
+      3,
+      7,
+      12,
+      16,
+      21,
+      25,
+      30,
+      34,
+      39
+    ],
+    "pool_mains_le40": [
+      3,
+      7,
+      9,
+      12,
+      16,
+      19,
+      21,
+      25,
+      27,
+      30,
+      34,
+      37,
+      39
+    ],
+    "derived_from_em": [
+      7,
+      12,
+      25,
+      30,
+      34
+    ]
+  },
+  "natal": "Natal \u2014 Pollachi 1991-03-09 early morning (Moola)",
+  "disclaimer": "Horoscope-shaped line. EuroDreams top odds ~1 in 19.2M. Play responsibly."
+}

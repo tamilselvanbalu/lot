@@ -1,0 +1,253 @@
+{
+  "saved": "family natal charts for EuroMillions preference (Lahiri)",
+  "disclaimer": "Folklore / preference only \u2014 does not change lottery odds.",
+  "members": {
+    "you": {
+      "id": "you",
+      "label": "You \u2014 Pollachi 1991-03-09 early morning (Moola)",
+      "date": "1991-03-09",
+      "time_local": null,
+      "time_note": "Early morning, exact time unknown. Lahiri Moon enters Moola ~05:00 IST \u2014 consistent with early-morning Moola.",
+      "timezone": "Asia/Kolkata",
+      "place": "Pollachi, India",
+      "lat": 10.658,
+      "lon": 77.008,
+      "declared": {
+        "rashi": "Sagittarius",
+        "rashi_sanskrit": "Dhanu",
+        "nakshatra": "Moola",
+        "nakshatra_lord": "Ketu",
+        "pada": null,
+        "moon_number": 7,
+        "rashi_lord": "Jupiter",
+        "rashi_numbers": [
+          3,
+          9
+        ]
+      },
+      "use_declared": true,
+      "pools": {
+        "digits": [
+          3,
+          7,
+          9
+        ],
+        "mains": [
+          3,
+          7,
+          9,
+          12,
+          16,
+          18,
+          21,
+          25,
+          27,
+          30,
+          34,
+          36,
+          39,
+          43,
+          45,
+          48
+        ],
+        "stars": [
+          3,
+          7,
+          9,
+          12
+        ],
+        "core_mains": [
+          3,
+          7,
+          9,
+          12,
+          16,
+          18,
+          21
+        ]
+      }
+    },
+    "wife": {
+      "id": "wife",
+      "label": "Wife \u2014 Nagercoil 1990-04-28 early morning (Rohini)",
+      "date": "1990-04-28",
+      "time_local": "00:00-05:00",
+      "time_note": "Early window locked for Rishabam/Rohini pada 4 (Lahiri).",
+      "timezone": "Asia/Kolkata",
+      "place": "Nagercoil, India",
+      "lat": 8.1833,
+      "lon": 77.4119,
+      "declared": {
+        "rashi": "Taurus",
+        "rashi_sanskrit": "Rishabam",
+        "nakshatra": "Rohini",
+        "nakshatra_lord": "Moon",
+        "pada": 4,
+        "moon_number": 2,
+        "rashi_lord": "Venus",
+        "rashi_numbers": [
+          6
+        ]
+      },
+      "use_declared": true,
+      "pools": {
+        "digits": [
+          2,
+          6
+        ],
+        "mains": [
+          2,
+          6,
+          11,
+          15,
+          20,
+          24,
+          29,
+          33,
+          38,
+          42,
+          47
+        ],
+        "stars": [
+          2,
+          6,
+          11
+        ],
+        "core_mains": [
+          2,
+          6,
+          11,
+          15,
+          20
+        ]
+      }
+    },
+    "son": {
+      "id": "son",
+      "label": "Son \u2014 Chennai 2014-06-14 ~15:00 (Purva Ashadha)",
+      "date": "2014-06-14",
+      "time_local": "15:00",
+      "time_note": "Chennai ~3 PM IST; Lagna Libra/Swati (approx).",
+      "timezone": "Asia/Kolkata",
+      "place": "Chennai, India",
+      "lat": 13.0827,
+      "lon": 80.2707,
+      "declared": {
+        "rashi": "Sagittarius",
+        "rashi_sanskrit": "Dhanu",
+        "nakshatra": "Purva Ashadha",
+        "nakshatra_lord": "Venus",
+        "pada": 1,
+        "moon_number": 6,
+        "rashi_lord": "Jupiter",
+        "rashi_numbers": [
+          3,
+          9
+        ],
+        "lagna": "Libra"
+      },
+      "use_declared": true,
+      "pools": {
+        "digits": [
+          3,
+          6,
+          9
+        ],
+        "mains": [
+          3,
+          6,
+          9,
+          12,
+          15,
+          18,
+          21,
+          24,
+          27,
+          30,
+          33,
+          36,
+          39,
+          42,
+          45,
+          48
+        ],
+        "stars": [
+          3,
+          6,
+          9,
+          12
+        ],
+        "core_mains": [
+          3,
+          6,
+          9,
+          12,
+          15,
+          18,
+          21
+        ]
+      }
+    },
+    "daughter": {
+      "id": "daughter",
+      "label": "Daughter \u2014 Udumalpet 2018-04-21 ~10:00 (Ardra)",
+      "date": "2018-04-21",
+      "time_local": "10:00",
+      "time_note": "Udumalpet ~10 AM IST; Lagna Mithuna/Mrigashira (approx).",
+      "timezone": "Asia/Kolkata",
+      "place": "Udumalpet, India",
+      "lat": 10.585,
+      "lon": 77.2478,
+      "declared": {
+        "rashi": "Gemini",
+        "rashi_sanskrit": "Mithuna",
+        "nakshatra": "Ardra",
+        "nakshatra_lord": "Rahu",
+        "pada": 3,
+        "moon_number": 4,
+        "rashi_lord": "Mercury",
+        "rashi_numbers": [
+          5
+        ],
+        "lagna": "Gemini"
+      },
+      "use_declared": true,
+      "pools": {
+        "digits": [
+          4,
+          5
+        ],
+        "mains": [
+          4,
+          5,
+          13,
+          14,
+          22,
+          23,
+          31,
+          32,
+          40,
+          41,
+          49,
+          50
+        ],
+        "stars": [
+          4,
+          5
+        ],
+        "core_mains": [
+          4,
+          5,
+          13,
+          14
+        ]
+      }
+    }
+  },
+  "edge_order": [
+    "you",
+    "wife",
+    "son",
+    "daughter"
+  ]
+}

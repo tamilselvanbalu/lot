@@ -1,8 +1,10 @@
 """
-Sagittarius + Moola alignment with optional live Vedic transit overlay.
+Family + Sagittarius/Moola alignment with optional live Vedic transit overlay.
 
 Birth-profile numbers stay fixed; when live=True they merge with today's
 Moon nakshatra / weekday / planet positions for the play place (Ireland).
+
+Use --family-best to pick whoever has the strongest natal edge today.
 
 EuroMillions odds are unchanged — soft preference only.
 """
@@ -12,7 +14,16 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from natal_birth import NATAL
+from natal_birth import (
+    DAUGHTER,
+    FAMILY_EDGE_ORDER,
+    SON,
+    WIFE,
+    YOU,
+    get_natal,
+    list_family,
+    natal_number_pools,
+)
 from vedic_transit import (
     compute_sky,
     judge_for_moola_sagittarius,
@@ -20,25 +31,43 @@ from vedic_transit import (
     resolve_place,
 )
 
-# Sagittarius (Jupiter): 3, 9; Western lucky extras 12, 21
-# Moola / Mula (Ketu): primary 7; potency 19; common compounds
-# Stars must be 1–12 — 3, 7, 9, 12 sit in both systems.
-PROFILES: dict[str, dict[str, Any]] = {
-    "sagittarius-moola": {
-        "label": "Dhanu + Moola (Pollachi natal)",
-        "mains": (3, 7, 9, 12, 16, 19, 21, 25, 27, 30, 34, 37, 39, 43, 48),
-        "stars": (3, 7, 9, 12),
-        "core_mains": (3, 7, 9, 12, 19, 21),
+
+def _profile_from_natal(key: str, natal: dict[str, Any]) -> dict[str, Any]:
+    pools = natal_number_pools(natal)
+    d = natal["declared"]
+    return {
+        "label": natal["label"],
+        "mains": tuple(pools["mains"]),
+        "stars": tuple(pools["stars"]),
+        "core_mains": tuple(pools["core_mains"]),
         "notes": (
-            "Natal Dhanu/Moola (9 Mar 1991 Pollachi, early morning): "
-            "Jupiter 3 & 9, Ketu/Moola 7 (also 19 potency). Compounds in 1–50."
+            f"{d.get('rashi_sanskrit')}/{d.get('nakshatra')}: "
+            f"digits {pools['digits']} → mains/stars pools."
         ),
-        "birth_theme": "moola_sagittarius",
-        "natal": NATAL,
-    },
+        "birth_theme": f"{d.get('nakshatra', '').lower().replace(' ', '-')}-"
+        f"{d.get('rashi', '').lower()}",
+        "natal": natal,
+        "person": natal.get("id", key),
+    }
+
+
+PROFILES: dict[str, dict[str, Any]] = {
+    "sagittarius-moola": _profile_from_natal("you", YOU),
+    "you": _profile_from_natal("you", YOU),
+    "wife": _profile_from_natal("wife", WIFE),
+    "son": _profile_from_natal("son", SON),
+    "daughter": _profile_from_natal("daughter", DAUGHTER),
 }
 
+# Keep classic label text for dad profile
+PROFILES["sagittarius-moola"]["label"] = "Dhanu + Moola (Pollachi natal)"
+PROFILES["sagittarius-moola"]["notes"] = (
+    "Natal Dhanu/Moola (9 Mar 1991 Pollachi, early morning): "
+    "Jupiter 3 & 9, Ketu/Moola 7 (also 19 potency). Compounds in 1–50."
+)
+
 DEFAULT_PROFILE = "sagittarius-moola"
+FAMILY_PROFILES: tuple[str, ...] = FAMILY_EDGE_ORDER
 
 
 def list_profiles() -> list[str]:
@@ -77,6 +106,7 @@ def resolve_horoscope_profile(
     profile["live"] = False
     profile["transit"] = None
     profile["judgment"] = None
+    profile["person"] = base.get("person") or name
 
     if not live:
         profile["label"] = f"{base['label']} (static)"
@@ -121,11 +151,76 @@ def resolve_horoscope_profile(
     profile["live_sources"] = live_nums["sources"]
     tone = judgment.get("tone", "neutral")
     nak = sky.moon_nakshatra["name"]
+    who = profile.get("person") or name
     profile["label"] = (
         f"{base['label']} + live {place.title()} "
         f"(Moon in {nak}, {tone})"
     )
+    profile["edge_person"] = who
     return profile
+
+
+def rank_family_edge(
+    play_when: date | None = None,
+    *,
+    place: str = "ireland",
+    members: tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """
+    Score each family natal vs today's sky; return ranking + winner.
+    Preference / folklore only — does not change lottery odds.
+    """
+    when = play_when or date.today()
+    resolve_place(place)
+    sky = compute_sky(when, place_name=place)
+    members = members or FAMILY_PROFILES
+
+    ranking: list[dict[str, Any]] = []
+    for person in members:
+        natal = get_natal(person)
+        judgment = judge_for_moola_sagittarius(sky, natal=natal)
+        ranking.append(
+            {
+                "person": person,
+                "label": natal.get("label"),
+                "rashi": natal["declared"].get("rashi_sanskrit"),
+                "nakshatra": natal["declared"].get("nakshatra"),
+                "score": judgment.get("score", 0),
+                "tone": judgment.get("tone"),
+                "notes": (judgment.get("notes") or [])[:3],
+            }
+        )
+
+    ranking.sort(key=lambda r: (-int(r["score"]), r["person"]))
+    winner = ranking[0] if ranking else None
+    return {
+        "when_local": sky.when_local.isoformat(timespec="minutes"),
+        "place": sky.place["label"],
+        "moon_nakshatra": sky.moon_nakshatra,
+        "moon_rashi": sky.moon_rashi["name"],
+        "day_lord": sky.day_lord,
+        "ranking": ranking,
+        "winner": winner["person"] if winner else None,
+        "winner_detail": winner,
+    }
+
+
+def resolve_family_best_profile(
+    play_when: date | None = None,
+    *,
+    live: bool = True,
+    place: str = "ireland",
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """Pick best family member today and return (name, live profile, edge report)."""
+    edge = rank_family_edge(play_when, place=place)
+    winner = edge["winner"] or "you"
+    profile = resolve_horoscope_profile(
+        winner, play_when, live=live, place=place
+    )
+    assert profile is not None
+    profile["family_edge"] = edge
+    profile["edge_person"] = winner
+    return winner, profile, edge
 
 
 def line_meets_horoscope(
@@ -195,13 +290,13 @@ def score_horoscope_fit(
     ]
     cold_hits = [n for n in hit_mains if main_tiers.get(n) == "cold"]
 
-    # Mild bonuses so history/seasonal still compete (strong overdue stack → same ticket every run)
+    # Mild bonuses so history/seasonal still compete
     pts = 0.0
     pts += 2.0 * len(hit_mains)
     pts += 3.0 * len(hit_stars)
-    pts += 2.5 * len(live_main_hits)  # today's sky
+    pts += 2.5 * len(live_main_hits)
     pts += 3.0 * len(live_star_hits)
-    pts += 3.5 * len(overlap_main_hits)  # birth ∩ today
+    pts += 3.5 * len(overlap_main_hits)
     pts += 4.0 * len(overlap_star_hits)
     pts += 1.5 * len(core_hits)
     pts += 2.0 * len(overdue)
@@ -217,6 +312,7 @@ def score_horoscope_fit(
     total = round(pts * weight, 2)
     breakdown = {
         "profile": profile.get("label", ""),
+        "person": profile.get("edge_person") or profile.get("person"),
         "horoscope_total": total,
         "aligned_mains": hit_mains,
         "aligned_stars": hit_stars,
@@ -232,3 +328,20 @@ def score_horoscope_fit(
         "weight": weight,
     }
     return total, breakdown
+
+
+__all__ = [
+    "PROFILES",
+    "DEFAULT_PROFILE",
+    "FAMILY_PROFILES",
+    "list_profiles",
+    "list_family",
+    "get_profile",
+    "resolve_horoscope_profile",
+    "rank_family_edge",
+    "resolve_family_best_profile",
+    "line_meets_horoscope",
+    "line_is_horoscope_only",
+    "horoscope_draw_pools",
+    "score_horoscope_fit",
+]

@@ -53,6 +53,7 @@ from horoscope_align import (
     horoscope_draw_pools,
     line_meets_horoscope,
     list_profiles,
+    resolve_family_best_profile,
     resolve_horoscope_profile,
     score_horoscope_fit,
 )
@@ -607,6 +608,44 @@ def build_seasonal_output(
     }
 
 
+def print_family_edge_banner(edge: dict) -> None:
+    print("--- FAMILY EDGE TODAY ---")
+    moon = edge.get("moon_nakshatra") or {}
+    print(
+        f"  Sky:  {edge.get('when_local')}  {edge.get('place')}  |  "
+        f"Moon {moon.get('name')} / {edge.get('moon_rashi')}  |  "
+        f"day {edge.get('day_lord')}"
+    )
+    winner = edge.get("winner_detail") or {}
+    print(
+        f"  Best: {winner.get('person')} — {winner.get('rashi')}/{winner.get('nakshatra')}  "
+        f"({winner.get('tone')}, score {winner.get('score')})"
+    )
+    for row in edge.get("ranking") or []:
+        mark = "◀" if row.get("person") == edge.get("winner") else " "
+        print(
+            f"  {mark} {row['person']:9}  {row.get('rashi')}/{row.get('nakshatra'):16}  "
+            f"score {row.get('score'):+d}  {row.get('tone')}"
+        )
+    print()
+
+
+def apply_family_best(args: argparse.Namespace, play_when: date) -> dict | None:
+    """If --family-best, pick the person with strongest natal edge and set --horoscope."""
+    if not getattr(args, "family_best", False):
+        return None
+    winner, _profile, edge = resolve_family_best_profile(
+        play_when,
+        live=not args.no_live_horoscope,
+        place=args.horoscope_place,
+    )
+    args.horoscope = winner
+    if not getattr(args, "horoscope_only", False) and "--horoscope-only" not in sys.argv:
+        # Default family-best runs prefer their pools
+        args.horoscope_only = True
+    return edge
+
+
 def run_morning(args: argparse.Namespace) -> None:
     lot_dir = Path(__file__).parent
     quiet = args.quiet or not args.verbose
@@ -620,6 +659,14 @@ def run_morning(args: argparse.Namespace) -> None:
     analysis = load_seasonal_analysis(args.seasonal_file)
     draws = load_draws(args.input)
     play_when = parse_play_date(args.play_date) or date.today()
+    family_edge = apply_family_best(args, play_when)
+    if args.horoscope:
+        args.horoscope_hard = bool(
+            args.hard_horoscope
+            or (not args.soft_horoscope and not args.loose_shape and not args.horoscope_only)
+        )
+        if args.horoscope_only:
+            args.horoscope_hard = False
 
     out = build_seasonal_output(
         draws,
@@ -651,9 +698,20 @@ def run_morning(args: argparse.Namespace) -> None:
         loose_shape=args.loose_shape,
         soft_long_due=args.soft_long_due,
     )
+    if family_edge:
+        out["family_edge"] = family_edge
     if quiet:
+        if family_edge and family_edge.get("winner"):
+            w = family_edge.get("winner_detail") or {}
+            print(
+                f"Edge:   {family_edge['winner']} "
+                f"({w.get('rashi')}/{w.get('nakshatra')}, "
+                f"{w.get('tone')} {w.get('score'):+d})"
+            )
         print_compact_ticket(out.get("play_line"))
     else:
+        if family_edge:
+            print_family_edge_banner(family_edge)
         print_seasonal_banner(out["seasonal_context"], args.seasonal_weight, args.seasonal_file)
         if out.get("loose_shape") or out.get("soft_long_due"):
             horo_mode = "only" if (out.get("horoscope") or {}).get("horoscope_only") else (
@@ -816,6 +874,14 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--family-best",
+        action="store_true",
+        help=(
+            "Score you/wife/son/daughter vs today's sky; use whoever has the "
+            "strongest natal edge (sets --horoscope + --horoscope-only)"
+        ),
+    )
+    parser.add_argument(
         "--horoscope-min-mains",
         type=int,
         default=2,
@@ -883,12 +949,14 @@ def main() -> None:
         raise SystemExit("--horoscope-min-mains must be between 0 and 5")
     if args.horoscope_min_stars < 0 or args.horoscope_min_stars > 2:
         raise SystemExit("--horoscope-min-stars must be between 0 and 2")
+    if args.family_best and args.horoscope:
+        raise SystemExit("Use only one of --family-best / --horoscope")
     if args.horoscope:
         get_profile(args.horoscope)  # validate early
     if args.soft_horoscope and args.hard_horoscope:
         raise SystemExit("Use only one of --soft-horoscope / --hard-horoscope")
-    if args.horoscope_only and not args.horoscope:
-        raise SystemExit("--horoscope-only requires --horoscope PROFILE")
+    if args.horoscope_only and not args.horoscope and not args.family_best:
+        raise SystemExit("--horoscope-only requires --horoscope PROFILE or --family-best")
 
     # Loose mode defaults: soft biases, random among diverse top lines (avoids same 03/34 every run)
     if args.loose_shape:
@@ -928,6 +996,15 @@ def main() -> None:
     analysis = load_seasonal_analysis(args.seasonal_file)
     draws = load_draws(args.input)
     play_when = parse_play_date(args.play_date) or date.today()
+    family_edge = apply_family_best(args, play_when)
+    # Recompute hard/only flags after family-best may set --horoscope
+    if args.horoscope:
+        args.horoscope_hard = bool(
+            args.hard_horoscope
+            or (not args.soft_horoscope and not args.loose_shape and not args.horoscope_only)
+        )
+        if args.horoscope_only:
+            args.horoscope_hard = False
     out = build_seasonal_output(
         draws,
         analysis,
@@ -959,9 +1036,20 @@ def main() -> None:
         soft_long_due=args.soft_long_due,
         include_enhanced_reference=False,
     )
+    if family_edge:
+        out["family_edge"] = family_edge
     if args.quiet:
+        if family_edge and family_edge.get("winner"):
+            w = family_edge.get("winner_detail") or {}
+            print(
+                f"Edge:   {family_edge['winner']} "
+                f"({w.get('rashi')}/{w.get('nakshatra')}, "
+                f"{w.get('tone')} {w.get('score'):+d})"
+            )
         print_compact_ticket(out.get("play_line"))
     else:
+        if family_edge:
+            print_family_edge_banner(family_edge)
         print_seasonal_banner(out["seasonal_context"], args.seasonal_weight, args.seasonal_file)
         if out.get("horoscope", {}).get("profile"):
             print_horoscope_banner(out["horoscope"])

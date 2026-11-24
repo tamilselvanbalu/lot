@@ -295,18 +295,21 @@ def judge_for_moola_sagittarius(
     sky: SkySnapshot,
     natal: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Soft daily judgment vs Sagittarius (Jupiter) + Moola (Ketu) birth theme."""
+    """
+    Soft daily judgment vs a natal chart.
+
+    If `natal` is provided (any family member), uses generalized natal scoring.
+    Otherwise falls back to classic Dhanu/Moola theme.
+    """
+    if natal and natal.get("declared"):
+        from natal_birth import judge_natal_day
+
+        return judge_natal_day(sky, natal)
+
     nak = sky.moon_nakshatra
     lord = nak["lord"]
     notes: list[str] = []
     score = 0  # -2 .. +3 style
-
-    if natal:
-        notes.append(
-            f"Natal: {natal.get('label', 'personal')} — "
-            f"{natal.get('declared', {}).get('rashi_sanskrit', 'Dhanu')} / "
-            f"{natal.get('declared', {}).get('nakshatra', 'Moola')}"
-        )
 
     if nak["name"] == "Moola":
         notes.append("Moon transits Moola — strongest match to birth star")
@@ -342,14 +345,6 @@ def judge_for_moola_sagittarius(
         notes.append("Saturday (Saturn) — slower, more cautious tone")
         score -= 1
 
-    gochara = None
-    if natal:
-        from natal_birth import natal_gochara_notes
-
-        gochara = natal_gochara_notes(sky, natal)
-        score += gochara["score"]
-        notes.extend(gochara["notes"])
-
     if score >= 3:
         tone = "favourable"
     elif score >= 1:
@@ -359,7 +354,7 @@ def judge_for_moola_sagittarius(
     else:
         tone = "cautious"
 
-    out: dict[str, Any] = {
+    return {
         "tone": tone,
         "score": score,
         "notes": notes,
@@ -372,9 +367,6 @@ def judge_for_moola_sagittarius(
             }
         ),
     }
-    if gochara:
-        out["natal_gochara"] = gochara
-    return out
 
 
 def live_number_sets(sky: SkySnapshot, judgment: dict[str, Any]) -> dict[str, Any]:

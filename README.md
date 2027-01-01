@@ -130,7 +130,17 @@ python3 hybrid_seasonal_draw.py --morning --pool 50000 --ticket-from pool --no-p
 
 **`--loose-shape`:** sum 75–185, odd/low 1–4, soft long-due/horoscope bonuses, **neutral mid-sum scoring** + **low/mid/high shortlist** so high wins (~170 like 27 Oct) can appear, random among ~25 diverse lines, no position bands. Use `--ticket-from top` for single highest score.
 
-Output: `seasonal_fusion_predictions.json`. Flags: `--ticket-from long-due|pool|random|top`, `--long-due-gap`, `--long-due-min`, `--no-position-filter`, `--verbose`.
+**Balanced pick (recommended daily command):** `--ticket-from top` in wild mode always plays a very low sum (≤90, all balls ≤31), which only ~11% of real draws are. `--ticket-from balanced` copies the sum of a random past draw, then picks at random among the 25 best-scored lines near that sum, never a line with every main ≤31 (popular "birthday" lines share jackpots).
+
+```bash
+.venv/bin/python hybrid_seasonal_draw.py --morning --pool 60000 --wild --family-best --ticket-from balanced -n 40
+```
+
+**Results download:** `update_results.py` (run by `--morning`) fills any Tue/Fri draw the main API has not published yet from euro-millions.com, double-checked against the UK National Lottery feed, and prints a WARNING if a past draw is still missing.
+
+**`backtest.py`:** walk-forward check of the scoring. Real winning lines land at the ~50th percentile of random tickets, i.e. the scoring does not predict draws.
+
+Output: `seasonal_fusion_predictions.json`. Flags: `--ticket-from long-due|pool|random|top|balanced`, `--long-due-gap`, `--long-due-min`, `--no-position-filter`, `--verbose`.
 
 **Horoscope align (Sagittarius + Moola + live sky):** birth lucky numbers merged with **today’s Vedic transit** for Ireland (Moon nakshatra, weekday lord, Jupiter/Ketu signs via Skyfield + Lahiri). Extra weight when birth∩today numbers are also overdue/cold. Does not change jackpot odds.
 

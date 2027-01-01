@@ -34,6 +34,11 @@ LOOSE_SUM_BAND = (75, 185)
 LOOSE_ODD_COUNTS = {1, 2, 3, 4}
 LOOSE_LOW_COUNTS = {1, 2, 3, 4}
 
+# Wild / "dead random": allow shapes nobody would guess (e.g. 5-low sum 79, 0-low sum 204)
+WILD_SUM_BAND = (65, 220)
+WILD_ODD_COUNTS = {0, 1, 2, 3, 4, 5}
+WILD_LOW_COUNTS = {0, 1, 2, 3, 4, 5}
+
 
 def load_draws(path: Path) -> list[dict]:
     return json.loads(path.read_text(encoding="utf-8"))["draws"]
@@ -360,14 +365,88 @@ def count_tiers(nums: list[int], tiers: dict[int, str]) -> Counter[str]:
     return c
 
 
-def shape_rule_sets(loose: bool = False) -> tuple[tuple[int, int] | None, set[int], set[int]]:
+def shape_rule_sets(
+    loose: bool = False,
+    wild: bool = False,
+) -> tuple[tuple[int, int] | None, set[int], set[int]]:
     """
     Return (fixed_sum_band_or_None, odd_counts, low_counts).
     When fixed_sum_band is None, caller should use compute_sum_band(draws).
+    wild ⊃ loose: every parity/high-low mix and extreme sums stay legal.
     """
+    if wild:
+        return WILD_SUM_BAND, WILD_ODD_COUNTS, WILD_LOW_COUNTS
     if loose:
         return LOOSE_SUM_BAND, LOOSE_ODD_COUNTS, LOOSE_LOW_COUNTS
     return None, PREFERRED_ODD_COUNTS, PREFERRED_LOW_COUNTS
+
+
+def score_dead_random_shape(
+    main: list[int],
+    stars: list[int] | None = None,
+    weight: float = 1.0,
+) -> tuple[float, dict]:
+    """
+    Soft bonus for 'nobody would guess that' shapes (preference only).
+    Rewards extremes like all-low, all-high, tight clusters, odd parity.
+    """
+    s = sum(main)
+    odd = sum(1 for n in main if n % 2)
+    low = sum(1 for n in main if n <= LOW_CUTOFF)
+    span = max(main) - min(main) if main else 0
+    consecutive = sum(1 for a, b in zip(main, main[1:]) if b - a == 1)
+    pts = 0.0
+    reasons: list[str] = []
+
+    if low in (0, 5):
+        pts += 5.0
+        reasons.append(f"{'all-high' if low == 0 else 'all-low'} ({low} low)")
+    elif low in (1, 4):
+        pts += 3.5
+        reasons.append(f"skewed high/low ({low} low)")
+
+    if odd in (0, 5):
+        pts += 4.0
+        reasons.append(f"{'all-even' if odd == 0 else 'all-odd'}")
+    elif odd in (1, 4):
+        pts += 2.5
+        reasons.append(f"skewed parity ({odd} odd)")
+
+    if s <= 90:
+        pts += 4.5
+        reasons.append(f"very low sum {s}")
+    elif s >= 175:
+        pts += 4.5
+        reasons.append(f"very high sum {s}")
+    elif s <= 100 or s >= 160:
+        pts += 2.0
+        reasons.append(f"extreme-ish sum {s}")
+
+    if span <= 18:
+        pts += 3.5
+        reasons.append(f"tight cluster span {span}")
+    elif span <= 25:
+        pts += 1.5
+        reasons.append(f"compact span {span}")
+
+    if consecutive >= 2:
+        pts += 2.5
+        reasons.append(f"{consecutive} consecutive pairs")
+    elif consecutive == 1:
+        pts += 1.0
+        reasons.append("1 consecutive pair")
+
+    total = round(pts * weight, 2)
+    return total, {
+        "dead_random_total": total,
+        "sum": s,
+        "odd": odd,
+        "low": low,
+        "span": span,
+        "consecutive_pairs": consecutive,
+        "reasons": reasons,
+        "weight": weight,
+    }
 
 
 def line_passes_rules(

@@ -15,13 +15,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 API_YEAR = "https://api-euromillions.nunofcguerreiro.com/results/year/{year}?format=json"
 SOURCE = "https://api-euromillions.nunofcguerreiro.com"
+# Backups for when the main API lags behind (it often misses the latest draw)
+BACKUP_PAGE = "https://www.euro-millions.com/results/{d:%d-%m-%Y}"
+BACKUP_UK_XML = "https://www.national-lottery.co.uk/results/euromillions/draw-history/csv"
+DRAW_WEEKDAYS = (1, 4)  # Tuesday, Friday
 
 
 def fetch_year_curl(year: int) -> list[dict]:
@@ -34,6 +39,8 @@ def fetch_year_curl(year: int) -> list[dict]:
     )
     if proc.returncode != 0:
         raise RuntimeError(f"curl failed for {year}: {proc.stderr}")
+    if not proc.stdout.strip() or proc.stdout.startswith("No results found"):
+        return []  # year has no draws yet (e.g. first days of January)
     raw = json.loads(proc.stdout)
     draws = []
     for item in raw:
@@ -45,6 +52,93 @@ def fetch_year_curl(year: int) -> list[dict]:
             }
         )
     return draws
+
+
+def _curl_text(url: str) -> str:
+    proc = subprocess.run(
+        ["curl", "-sL", "-m", "30", url], capture_output=True, text=True, timeout=60
+    )
+    return proc.stdout if proc.returncode == 0 else ""
+
+
+def _valid_draw(numbers: list[int], stars: list[int]) -> bool:
+    return (
+        len(set(numbers)) == 5
+        and len(set(stars)) == 2
+        and all(1 <= n <= 50 for n in numbers)
+        and all(1 <= s <= 12 for s in stars)
+    )
+
+
+def fetch_backup_page(d: date) -> dict | None:
+    """One draw from euro-millions.com (None if the page has no result for that date)."""
+    html = _curl_text(BACKUP_PAGE.format(d=d))
+    block = re.search(r'id="ballsAscending">(.*?)</ul>', html, re.S)
+    if not block:
+        return None
+    numbers = [int(x) for x in re.findall(r'resultBall ball">(\d+)<', block.group(1))]
+    stars = [int(x) for x in re.findall(r'resultBall lucky-star">(\d+)<', block.group(1))]
+    if not _valid_draw(numbers, stars):
+        return None
+    return {"date": d.isoformat(), "numbers": sorted(numbers), "stars": sorted(stars)}
+
+
+def fetch_backup_uk_latest() -> dict | None:
+    """Latest draw from the UK National Lottery feed (used to double-check)."""
+    xml = _curl_text(BACKUP_UK_XML)
+    m = re.search(r"<draw-date>(\d{4}-\d{2}-\d{2})</draw-date>", xml)
+    if not m:
+        return None
+    numbers = [int(x) for x in re.findall(r'<ball number="\d">(\d+)</ball>', xml)]
+    stars = [int(x) for x in re.findall(r'type="luckystar" number="\d">(\d+)<', xml)]
+    if not _valid_draw(numbers, stars):
+        return None
+    return {"date": m.group(1), "numbers": sorted(numbers), "stars": sorted(stars)}
+
+
+def expected_draw_dates(after: date, until: date) -> list[date]:
+    """Tuesdays and Fridays later than `after`, up to and including `until`."""
+    out = []
+    d = after + timedelta(days=1)
+    while d <= until:
+        if d.weekday() in DRAW_WEEKDAYS:
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+def fill_missing_from_backup(draws: list[dict], quiet: bool = False) -> tuple[list[dict], list[str]]:
+    """
+    Fetch any Tue/Fri draw the main API has not published yet.
+    Returns (extra draws, dates still missing). Today's draw is not counted as
+    missing because it only happens in the evening.
+    """
+    if not draws:
+        return [], []
+    today = date.today()
+    latest = date.fromisoformat(max(d["date"] for d in draws))
+    have = {d["date"] for d in draws}
+    wanted = [d for d in expected_draw_dates(latest, today) if d.isoformat() not in have]
+    if not wanted:
+        return [], []
+    uk = fetch_backup_uk_latest()
+    extra: list[dict] = []
+    still_missing: list[str] = []
+    for d in wanted:
+        found = fetch_backup_page(d)
+        if uk and uk["date"] == d.isoformat():
+            if found and found != uk:
+                print(f"  {d}: backup sources disagree — skipped", file=sys.stderr)
+                still_missing.append(d.isoformat())
+                continue
+            found = found or uk
+        if found:
+            extra.append(found)
+            if not quiet:
+                print(f"  {d}: added from backup source")
+        elif d != today:
+            still_missing.append(d.isoformat())
+    return extra, still_missing
 
 
 def years_for_window(years_back: int) -> list[int]:
@@ -168,6 +262,14 @@ def main() -> None:
         raise SystemExit("No data fetched and no existing file. Check network or API.")
 
     merged = merge_draws(existing, incoming)
+    extra, still_missing = fill_missing_from_backup(merged, quiet=args.quiet)
+    if extra:
+        merged = merge_draws(merged, extra)
+    if still_missing:
+        print(
+            "WARNING: no result found for draw(s): " + ", ".join(still_missing),
+            file=sys.stderr,
+        )
     doc = build_document(merged, args.years)
 
     new_dates = [d["date"] for d in doc["draws"] if d["date"] not in before_dates]

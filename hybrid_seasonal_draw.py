@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import subprocess
 import sys
 from datetime import date
@@ -31,6 +32,7 @@ from generate_predictions import (
     lookback_label,
     position_limits_from_draws,
     print_consensus_line,
+    score_dead_random_shape,
     score_long_due_soft,
     select_diverse_lines,
     select_sum_stratified_lines,
@@ -40,6 +42,7 @@ from generate_predictions import (
 from generate_predictions import draws_since_last_seen
 from hybrid_draw import (
     apply_flat_stars,
+    fusion_candidate_as_ticket,
     parse_exclude_stars,
     print_compact_ticket,
     print_morning_explanation,
@@ -105,11 +108,15 @@ def build_seasonal_fusion_pool(
     horoscope_hard: bool = True,
     horoscope_only: bool = False,
     loose_shape: bool = False,
+    wild_shape: bool = False,
     soft_long_due: bool = False,
     long_due_soft_weight: float = 1.0,
+    dead_random_weight: float = 1.0,
 ) -> tuple[list[tuple[float, list[int], list[int], dict]], dict, int, dict | None, dict[int, int]]:
     attempts = 0
-    fixed_band, odd_counts, low_counts = shape_rule_sets(loose_shape)
+    # wild implies the widest shape gates
+    use_loose = loose_shape or wild_shape
+    fixed_band, odd_counts, low_counts = shape_rule_sets(loose=use_loose, wild=wild_shape)
     sum_band = fixed_band if fixed_band is not None else compute_sum_band(draws)[:2]
     position_limits = (
         position_limits_from_draws(draws, band_pct=position_band) if position_filter else None
@@ -138,8 +145,10 @@ def build_seasonal_fusion_pool(
         attempt_mult = 30 + int(tail * 1.4)
     else:
         attempt_mult = 25
-    if loose_shape:
+    if use_loose:
         attempt_mult = max(12, attempt_mult - 8)
+    if wild_shape:
+        attempt_mult = max(8, attempt_mult - 4)  # almost all shapes legal
     if long_due_min > 0:
         attempt_mult += 20 + long_due_min * 8
     if horoscope_profile and horoscope_hard and not horoscope_only:
@@ -161,8 +170,8 @@ def build_seasonal_fusion_pool(
             long_due_min=long_due_min,
             odd_counts=odd_counts,
             low_counts=low_counts,
-            # Tight mode keeps ≥1 cold; loose treats cold via scoring only
-            require_cold=not loose_shape,
+            # Tight mode keeps ≥1 cold; loose/wild treat cold via scoring only
+            require_cold=not use_loose,
             main_pool=horo_main_pool,
             star_pool=horo_star_pool,
         )
@@ -189,14 +198,14 @@ def build_seasonal_fusion_pool(
         base, breakdown = score_line_enhanced(main, stars, ctx, sum_band, top_deltas)
         if horoscope_only:
             breakdown["horoscope_only"] = True
-        # Loose mode: mid-sum "center" bonus was why every play ticket sat ~125
-        if loose_shape:
+        # Loose/wild: mid-sum "center" bonus was why every play ticket sat ~125
+        if use_loose:
             mid_bias = float(breakdown.get("sum_center") or 0)
             base -= mid_bias
             breakdown["sum_center"] = 0.0
             breakdown["sum_center_neutralized"] = round(mid_bias, 2)
         seasonal_pts, s_break = score_seasonal_fit(main, stars, seasonal_ctx, seasonal_weight)
-        if loose_shape and s_break:
+        if use_loose and s_break:
             # Drop seasonal sum-to-month-mean pull (also pins tickets near ~127)
             pull = float(s_break.get("seasonal_sum") or 0)
             seasonal_pts = round(max(0.0, seasonal_pts - pull), 2)
@@ -207,15 +216,43 @@ def build_seasonal_fusion_pool(
         breakdown["seasonal"] = s_break
         horo_pts = 0.0
         if horoscope_profile:
+            score_profile = horoscope_profile
+            if wild_shape:
+                # Soft flavour only: birth∩today (or core), not the huge live∪birth merge
+                # that made every mid ticket look "fully aligned".
+                score_profile = dict(horoscope_profile)
+                om = list(
+                    horoscope_profile.get("overlap_mains")
+                    or horoscope_profile.get("core_mains")
+                    or horoscope_profile.get("mains")
+                    or []
+                )
+                os_ = list(
+                    horoscope_profile.get("overlap_stars")
+                    or horoscope_profile.get("stars")
+                    or []
+                )
+                if len(om) >= 3:
+                    score_profile["score_mains"] = om
+                    score_profile["mains"] = om
+                if len(os_) >= 1:
+                    score_profile["score_stars"] = os_
+                    score_profile["stars"] = os_
             horo_pts, h_break = score_horoscope_fit(
                 main,
                 stars,
-                horoscope_profile,
+                score_profile,
                 main_gaps=main_gaps,
                 main_tiers=ctx["main_tiers"],
                 long_due_gap=soft_gap,
                 weight=horoscope_weight,
             )
+            if wild_shape:
+                # Cap so dead-random extremes can beat "safe" horoscope stacks
+                horo_pts = min(horo_pts, 14.0)
+                h_break = dict(h_break)
+                h_break["horoscope_total"] = horo_pts
+                h_break["wild_capped"] = True
             breakdown["horoscope"] = h_break
         ld_soft_pts = 0.0
         if soft_long_due:
@@ -227,10 +264,17 @@ def build_seasonal_fusion_pool(
                 "hits": ld_hits,
                 "gap_threshold": soft_gap,
             }
+        dead_pts = 0.0
+        if wild_shape:
+            dead_pts, d_break = score_dead_random_shape(
+                main, stars, weight=dead_random_weight
+            )
+            breakdown["dead_random"] = d_break
         breakdown["origin"] = "fair_random_simulation"
         breakdown["long_due_mains"] = long_due_mains_on_line(main, main_gaps, soft_gap)
-        breakdown["loose_shape"] = loose_shape
-        total = base + seasonal_pts + horo_pts + ld_soft_pts
+        breakdown["loose_shape"] = use_loose
+        breakdown["wild_shape"] = wild_shape
+        total = base + seasonal_pts + horo_pts + ld_soft_pts + dead_pts
         breakdown["total"] = round(total, 2)
         candidates.append((total, main, stars, breakdown))
 
@@ -344,6 +388,46 @@ def print_seasonal_explanation_extra(out: dict) -> None:
     print()
 
 
+# --ticket-from balanced
+BALANCED_SUM_WINDOW = 4  # play a line whose sum is within ±4 of a real past draw's sum
+BALANCED_TOP_N = 25  # random among this many best-scored lines in the window
+CROWD_MAX_MAIN = 31  # lines with every main ≤31 are popular "birthday" picks
+
+
+def pick_balanced_ticket(
+    fusion_candidates: list[tuple[float, list[int], list[int], dict]],
+    draws: list[dict],
+    seed: int | None,
+) -> dict | None:
+    """
+    Copy the sum of a randomly chosen past draw, then play one of the
+    best-scored lines near that sum. Played lines therefore spread over sums
+    the way real draws do, instead of "top" always playing a very low sum —
+    so ordinary and high lines (e.g. 13-26-35-36-37) get played too.
+    Skips all-≤31 lines (popular picks mean a shared jackpot).
+    """
+    if not fusion_candidates or not draws:
+        return None
+    rng = random.Random(seed) if seed is not None else random.SystemRandom()
+    target = sum(rng.choice(draws)["numbers"])
+    ranked = [
+        (rank, c)
+        for rank, c in enumerate(fusion_candidates, 1)
+        if max(c[1]) > CROWD_MAX_MAIN
+    ]
+    near = [rc for rc in ranked if abs(sum(rc[1][1]) - target) <= BALANCED_SUM_WINDOW]
+    choices = (near or ranked)[:BALANCED_TOP_N]
+    if not choices:
+        return None
+    rank, (score, main, stars, breakdown) = rng.choice(choices)
+    ticket = fusion_candidate_as_ticket(
+        score, main, stars, breakdown, "balanced", rank, len(fusion_candidates)
+    )
+    ticket["breakdown"] = breakdown
+    ticket["balanced_target_sum"] = target
+    return ticket
+
+
 def build_seasonal_output(
     draws: list[dict],
     seasonal_analysis: dict,
@@ -372,7 +456,9 @@ def build_seasonal_output(
     horoscope_hard: bool = True,
     horoscope_only: bool = False,
     loose_shape: bool = False,
+    wild_shape: bool = False,
     soft_long_due: bool = False,
+    dead_random_weight: float = 1.0,
     include_enhanced_reference: bool = False,
 ) -> dict:
     month, half, _ = play_calendar(play_when)
@@ -384,6 +470,7 @@ def build_seasonal_output(
         place=horoscope_place,
     )
 
+    use_loose = loose_shape or wild_shape
     # Hard long-due gate only when picking from a long-due-filtered pool
     hard_long_due = ticket_from == "long-due" and not soft_long_due
     fusion_candidates, ctx, pool_attempts, position_limits, main_gaps = build_seasonal_fusion_pool(
@@ -405,11 +492,21 @@ def build_seasonal_output(
         horoscope_weight=horoscope_weight,
         horoscope_hard=horoscope_hard and horoscope_profile is not None,
         horoscope_only=horoscope_only and horoscope_profile is not None,
-        loose_shape=loose_shape,
+        loose_shape=use_loose,
+        wild_shape=wild_shape,
         soft_long_due=soft_long_due,
+        dead_random_weight=dead_random_weight,
     )
-    # Loose: mix low/mid/high sum shortlist so high wins (160–180) can be played
-    if loose_shape:
+    # Loose/wild: mix sum bands so extreme wins can be played
+    if wild_shape:
+        fusion_lines = select_sum_stratified_lines(
+            fusion_candidates,
+            top_n,
+            bands=((65, 100), (100, 140), (140, 180), (180, 220)),
+            max_per_star_pair=1,
+            max_per_main=2,
+        )
+    elif use_loose:
         fusion_lines = select_sum_stratified_lines(
             fusion_candidates,
             top_n,
@@ -425,7 +522,7 @@ def build_seasonal_output(
             max_per_main=None,
         )
 
-    fixed_band, _, _ = shape_rule_sets(loose_shape)
+    fixed_band, _, _ = shape_rule_sets(loose=use_loose, wild=wild_shape)
     sum_lo, sum_hi = (fixed_band if fixed_band is not None else compute_sum_band(draws)[:2])
     consensus = build_consensus_line(
         fusion_lines,
@@ -436,7 +533,11 @@ def build_seasonal_output(
     )
     # Soft long-due + ticket-from long-due → random from full scored pool (bonus already applied)
     pick_from_pool = ticket_from in ("pool", "long-due")
-    play_line = resolve_play_ticket(
+    play_line = (
+        pick_balanced_ticket(fusion_candidates, draws, seed)
+        if ticket_from == "balanced"
+        else None
+    ) or resolve_play_ticket(
         fusion_lines,
         consensus,
         "pool" if (ticket_from == "long-due" and soft_long_due) else ticket_from,
@@ -474,11 +575,15 @@ def build_seasonal_output(
             )
         else:
             horo_filter = f", soft horoscope {horoscope_name} (score bonus only)"
-    shape_note = (
-        f", loose shape sum {sum_lo}-{sum_hi} odd/low 1-4"
-        if loose_shape
-        else ""
-    )
+    if wild_shape:
+        shape_note = (
+            f", WILD dead-random shape sum {sum_lo}-{sum_hi} odd/low 0-5 "
+            f"(astrology soft + unguessable bias)"
+        )
+    elif use_loose:
+        shape_note = f", loose shape sum {sum_lo}-{sum_hi} odd/low 1-4"
+    else:
+        shape_note = ""
     ld_note = ""
     if hard_long_due:
         ld_note = f", ≥{long_due_min} long-due mains (≥{long_due_gap} draws absent)"
@@ -526,7 +631,8 @@ def build_seasonal_output(
             if (horoscope_only and horoscope_profile)
             else [],
         },
-        "loose_shape": loose_shape,
+        "loose_shape": use_loose,
+        "wild_shape": wild_shape,
         "soft_long_due": soft_long_due,
         "position_filter": position_filter,
         "position_band": position_band,
@@ -554,7 +660,9 @@ def build_seasonal_output(
             "long_due_gap": long_due_gap if (hard_long_due or soft_long_due) else None,
             "long_due_min": long_due_min if hard_long_due else None,
             "soft_long_due": soft_long_due,
-            "loose_shape": loose_shape,
+            "loose_shape": use_loose,
+            "wild_shape": wild_shape,
+            "dead_random_weight": dead_random_weight if wild_shape else None,
             "horoscope": horoscope_name,
             "horoscope_hard": horoscope_hard if horoscope_profile else None,
             "horoscope_only": horoscope_only if horoscope_profile else None,
@@ -640,6 +748,11 @@ def apply_family_best(args: argparse.Namespace, play_when: date) -> dict | None:
         place=args.horoscope_place,
     )
     args.horoscope = winner
+    # Wild = soft astrology + dead-random shapes (do NOT lock every ball to pools)
+    if getattr(args, "wild", False) or getattr(args, "wild_shape", False):
+        args.horoscope_only = False
+        args.soft_horoscope = True
+        return edge
     if not getattr(args, "horoscope_only", False) and "--horoscope-only" not in sys.argv:
         # Default family-best runs prefer their pools
         args.horoscope_only = True
@@ -663,9 +776,14 @@ def run_morning(args: argparse.Namespace) -> None:
     if args.horoscope:
         args.horoscope_hard = bool(
             args.hard_horoscope
-            or (not args.soft_horoscope and not args.loose_shape and not args.horoscope_only)
+            or (
+                not args.soft_horoscope
+                and not args.loose_shape
+                and not args.wild
+                and not args.horoscope_only
+            )
         )
-        if args.horoscope_only:
+        if args.horoscope_only or args.soft_horoscope or args.wild:
             args.horoscope_hard = False
 
     out = build_seasonal_output(
@@ -696,7 +814,9 @@ def run_morning(args: argparse.Namespace) -> None:
         horoscope_hard=args.horoscope_hard,
         horoscope_only=args.horoscope_only,
         loose_shape=args.loose_shape,
+        wild_shape=args.wild,
         soft_long_due=args.soft_long_due,
+        dead_random_weight=getattr(args, "dead_random_weight", 1.15),
     )
     if family_edge:
         out["family_edge"] = family_edge
@@ -708,17 +828,34 @@ def run_morning(args: argparse.Namespace) -> None:
                 f"({w.get('rashi')}/{w.get('nakshatra')}, "
                 f"{w.get('tone')} {w.get('score'):+d})"
             )
+        if out.get("wild_shape"):
+            print("Mode:   wild (astrology soft + dead-random shapes)")
         print_compact_ticket(out.get("play_line"))
+        pl = out.get("play_line") or {}
+        if pl.get("balanced_target_sum"):
+            print(f"Target: sum near {pl['balanced_target_sum']} (copied from a past draw)")
+        dead = (pl.get("breakdown") or {}).get("dead_random") or {}
+        if dead.get("reasons"):
+            print(f"Weird:  {', '.join(dead['reasons'])}")
+        horo = (pl.get("breakdown") or {}).get("horoscope") or {}
+        if horo.get("aligned_mains") is not None:
+            am = ", ".join(f"{n:02d}" for n in horo.get("aligned_mains") or [])
+            ash = ", ".join(f"{n:02d}" for n in horo.get("aligned_stars") or [])
+            print(f"Astro:  mains [{am}]  stars [{ash}]")
     else:
         if family_edge:
             print_family_edge_banner(family_edge)
         print_seasonal_banner(out["seasonal_context"], args.seasonal_weight, args.seasonal_file)
-        if out.get("loose_shape") or out.get("soft_long_due"):
+        if out.get("loose_shape") or out.get("soft_long_due") or out.get("wild_shape"):
             horo_mode = "only" if (out.get("horoscope") or {}).get("horoscope_only") else (
                 "hard" if (out.get("horoscope") or {}).get("hard_filter") else "soft/off"
             )
+            shape_lbl = "wild" if out.get("wild_shape") else (
+                "loose" if out.get("loose_shape") else "strict"
+            )
             print(
-                f"--- LOOSE MODE ---  shape={'loose' if out.get('loose_shape') else 'strict'}  "
+                f"--- {'WILD' if out.get('wild_shape') else 'LOOSE'} MODE ---  "
+                f"shape={shape_lbl}  "
                 f"long-due={'soft' if out.get('soft_long_due') else 'hard/off'}  "
                 f"horoscope={horo_mode}"
             )
@@ -830,9 +967,13 @@ def main() -> None:
     parser.add_argument("--position-band", type=float, default=70)
     parser.add_argument(
         "--ticket-from",
-        choices=("consensus", "top", "random", "pool", "long-due"),
+        choices=("consensus", "top", "random", "pool", "long-due", "balanced"),
         default="long-due",
-        help="long-due=random among valid tickets with overdue mains (default); pool=any valid ticket",
+        help=(
+            "long-due=random among valid tickets with overdue mains (default); "
+            "pool=any valid ticket; balanced=copy a past draw's sum, then random among "
+            "the best lines near it (never all mains ≤31)"
+        ),
     )
     parser.add_argument("--random-from", type=int, default=10)
     parser.add_argument(
@@ -918,6 +1059,15 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--wild",
+        action="store_true",
+        help=(
+            "Astrology + dead-random: allow all-low/all-high/extreme sums (65–220), "
+            "soft horoscope bonus (not horoscope-only), reward unguessable shapes "
+            "like 10-14-15-17-23. Implies loose shape + soft biases."
+        ),
+    )
+    parser.add_argument(
         "--soft-long-due",
         action="store_true",
         help="Score-bonus for overdue mains instead of hard pool filter",
@@ -958,6 +1108,18 @@ def main() -> None:
     if args.horoscope_only and not args.horoscope and not args.family_best:
         raise SystemExit("--horoscope-only requires --horoscope PROFILE or --family-best")
 
+    # Wild = dead-random shapes + soft astrology (overrides horoscope-only lock)
+    if args.wild:
+        args.loose_shape = True
+        args.soft_horoscope = True
+        args.horoscope_only = False
+        if "--horoscope-weight" not in sys.argv:
+            # Soft astrology a bit higher — wild shapes still lead
+            args.horoscope_weight = 0.65
+        args.dead_random_weight = 2.2  # unguessable shapes like all-low sum 79
+        if "--ticket-from" not in sys.argv:
+            args.ticket_from = "random"  # variety among weird top band
+
     # Loose mode defaults: soft biases, random among diverse top lines (avoids same 03/34 every run)
     if args.loose_shape:
         args.soft_long_due = True
@@ -966,23 +1128,30 @@ def main() -> None:
         if "--ticket-from" not in sys.argv:
             args.ticket_from = "random"
         if "--random-from" not in sys.argv:
-            args.random_from = 25
+            args.random_from = 40 if args.wild else 25
         if "-n" not in sys.argv and "--lines" not in sys.argv:
-            args.lines = 30
-        if "--horoscope-weight" not in sys.argv and args.horoscope:
+            args.lines = 40 if args.wild else 30
+        if "--horoscope-weight" not in sys.argv and args.horoscope and not args.wild:
             args.horoscope_weight = 0.55
         if "--no-position-filter" not in sys.argv and "--position-band" not in sys.argv:
             args.no_position_filter = True
 
     args.horoscope_hard = bool(args.horoscope) and (
-        args.hard_horoscope or (not args.soft_horoscope and not args.loose_shape)
+        args.hard_horoscope
+        or (not args.soft_horoscope and not args.loose_shape and not args.wild)
     )
-    # If horoscope set with soft flag / loose: soft (unless horoscope-only, which is stricter)
-    if args.horoscope and (args.soft_horoscope or (args.loose_shape and not args.hard_horoscope)):
+    # If horoscope set with soft flag / loose / wild: soft (unless horoscope-only)
+    if args.horoscope and (
+        args.soft_horoscope
+        or args.wild
+        or (args.loose_shape and not args.hard_horoscope)
+    ):
         if not args.horoscope_only:
             args.horoscope_hard = False
     if args.horoscope_only:
         args.horoscope_hard = False  # pool is already restricted; min-hit filter unused
+    if not hasattr(args, "dead_random_weight"):
+        args.dead_random_weight = 1.15 if args.wild else 1.0
 
     if args.morning and not args.verbose:
         args.quiet = True
@@ -1001,9 +1170,14 @@ def main() -> None:
     if args.horoscope:
         args.horoscope_hard = bool(
             args.hard_horoscope
-            or (not args.soft_horoscope and not args.loose_shape and not args.horoscope_only)
+            or (
+                not args.soft_horoscope
+                and not args.loose_shape
+                and not args.wild
+                and not args.horoscope_only
+            )
         )
-        if args.horoscope_only:
+        if args.horoscope_only or args.soft_horoscope or args.wild:
             args.horoscope_hard = False
     out = build_seasonal_output(
         draws,
@@ -1033,7 +1207,9 @@ def main() -> None:
         horoscope_hard=args.horoscope_hard,
         horoscope_only=args.horoscope_only,
         loose_shape=args.loose_shape,
+        wild_shape=args.wild,
         soft_long_due=args.soft_long_due,
+        dead_random_weight=getattr(args, "dead_random_weight", 1.15),
         include_enhanced_reference=False,
     )
     if family_edge:
